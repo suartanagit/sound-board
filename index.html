@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="id"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Soundboard</title>
+<meta name="claude:search" content="Soundboard untuk suara sendiri. Unggah file audio, beri nama dan warna, lalu putar lewat tombol pad atau pintasan keyboard, lengkap dengan volume, loop, dan stop semua.">
+<style>
+:root{box-sizing:border-box;padding-top:env(safe-area-inset-top,0);padding-bottom:env(safe-area-inset-bottom,0);--bg:#dfe3ea;--panel:#fff;--ink:#1b2030;color-scheme:light}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#1d2130;--panel:#2b3044;--ink:#eef0f7;color-scheme:dark}}
+:root[data-theme=dark]{--bg:#1d2130;--panel:#2b3044;--ink:#eef0f7;color-scheme:dark}
+*{box-sizing:inherit}body{margin:0;background:var(--bg);color:var(--ink);font:15px system-ui,sans-serif}
+main{max-width:900px;margin:auto;padding:16px}
+header{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:16px}
+h1{margin:0 auto 0 0;font-size:28px;font-weight:900}
+button,.btn{font:inherit;cursor:pointer;border:0;border-radius:8px;padding:9px 14px;background:var(--panel);color:var(--ink)}
+#stop{background:#c92a3f;color:#fff;font-weight:700}
+#grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:14px}
+.pad{background:var(--panel);border-radius:14px;padding:8px}
+.hit{width:100%;aspect-ratio:4/3;background:var(--c);color:#111;font-weight:800;font-size:17px;box-shadow:0 6px 0 color-mix(in srgb,var(--c),#000 40%);overflow-wrap:anywhere;margin-bottom:6px}
+.on .hit{transform:translateY(5px);box-shadow:0 1px 0 #000;outline:3px solid var(--ink)}
+.row{display:flex;gap:4px;align-items:center;margin-top:6px}.row input{flex:1;min-width:0}
+.row button{padding:4px 9px;background:var(--bg)}.row button[aria-pressed=true]{background:var(--ink);color:var(--panel)}
+kbd{margin-left:auto;border:1px solid;border-radius:5px;padding:1px 7px}
+dialog{background:var(--panel);color:var(--ink);border:0;border-radius:14px;width:min(320px,92vw)}
+dialog label{display:block;margin-bottom:12px}dialog input{display:block;width:100%;font:inherit;margin-top:4px}
+:focus-visible{outline:3px solid #4c8dff}
+#msg{min-height:1.4em}
+</style></head><body><main>
+<header><h1>Soundboard</h1>
+<label class="btn">+ Tambah suara<input id="file" type="file" accept="audio/*" multiple hidden></label>
+<label>Volume <input id="master" type="range" min="0" max="1" step=".01" value=".8"></label>
+<button id="stop">Stop semua (Esc)</button></header>
+<p id="msg" role="status"></p>
+<div id="grid"></div>
+<dialog id="dlg"><form method="dialog">
+<label>Nama<input id="eName" maxlength="40" required></label>
+<label>Warna<input id="eColor" type="color"></label>
+<label>Tombol pintasan (satu karakter)<input id="eKey" maxlength="1"></label>
+<div class="row"><button value="ok">Simpan</button><button type="button" id="del">Hapus</button><button value="x" formnovalidate>Batal</button></div>
+</form></dialog>
+</main><script>
+const $=s=>document.querySelector(s),colors=['#ffb703','#4cc9f0','#ff70a6','#90dd5c','#b19cff','#ff8c5a'],keys='1234567890qwertyuiopasdfghjklzxcvbnm';
+let pads=[],db,ctx,master,edit,drag;const live=new Map(),buf=new Map();
+const say=t=>$('#msg').textContent=t;
+function audio(){if(!ctx){ctx=new (window.AudioContext||window.webkitAudioContext)();master=ctx.createGain();master.connect(ctx.destination);master.gain.value=$('#master').value}if(ctx.state!=='running')ctx.resume();return ctx}
+function load(p){if(!buf.has(p.id)){const q=audio().decodeAudioData(p.data.slice(0));q.catch(()=>buf.delete(p.id));buf.set(p.id,q)}return buf.get(p.id)}
+function store(fn){if(!db)return say('Penyimpanan tidak tersedia, suara hilang saat halaman ditutup.');try{const t=db.transaction('pads','readwrite');t.onabort=()=>say('Gagal menyimpan. Mungkin penyimpanan penuh.');fn(t.objectStore('pads'))}catch(e){say('Gagal menyimpan.')}}
+const save=p=>store(s=>s.put(p));
+function stop(id){const v=live.get(id);if(v){live.delete(id);v.src.onended=null;v.src.stop()}mark(id)}
+const stopAll=()=>[...live.keys()].forEach(stop);
+function mark(id){const e=document.querySelector(`[data-id="${id}"]`);e&&e.classList.toggle('on',live.has(id))}
+async function play(p){
+ if(live.has(p.id))return stop(p.id);
+ const c=audio();
+ let b;try{b=await load(p)}catch(e){return say(`"${p.name}" tidak bisa diputar. Coba format MP3 atau WAV.`)}
+ if(live.has(p.id))return;
+ const src=c.createBufferSource(),g=c.createGain();src.buffer=b;src.loop=p.loop;g.gain.value=p.vol;
+ src.connect(g).connect(master);src.onended=()=>{live.delete(p.id);mark(p.id)};src.start();live.set(p.id,{src,g});mark(p.id)}
+function el(tag,props,parent){const e=Object.assign(document.createElement(tag),props);parent.append(e);return e}
+function move(from,to){if(to<0||to>=pads.length||from===to)return;pads.splice(to,0,...pads.splice(from,1));pads.forEach((p,i)=>{p.order=i;save(p)});render()}
+function render(){
+ const grid=$('#grid');grid.textContent='';
+ if(!pads.length)el('p',{textContent:'Belum ada suara. Klik “+ Tambah suara” atau seret file audio ke halaman ini.'},grid);
+ pads.forEach((p,i)=>{
+  const d=el('div',{className:'pad',draggable:true},grid);d.dataset.id=p.id;
+  d.ondragstart=e=>{if(e.target!==d)return;drag=i;e.dataTransfer.setData('text','')};
+  d.ondragend=()=>drag=null;d.ondragover=e=>e.preventDefault();
+  d.ondrop=e=>{if(drag!=null){e.preventDefault();e.stopPropagation();move(drag,i)}};
+  el('button',{className:'hit',textContent:p.name,onclick:()=>play(p)},d).style.setProperty('--c',p.color);
+  const v=el('input',{type:'range',min:0,max:1,step:.01,value:p.vol,ariaLabel:'Volume '+p.name},el('div',{className:'row'},d));
+  v.oninput=()=>{p.vol=+v.value;const l=live.get(p.id);if(l)l.g.gain.value=p.vol};v.onchange=()=>save(p);
+  v.onpointerdown=()=>d.draggable=false;v.onpointerup=v.onpointercancel=()=>d.draggable=true;
+  const r=el('div',{className:'row'},d);
+  const lb=el('button',{textContent:'🔁',title:'Loop',onclick:()=>{p.loop=!p.loop;lb.ariaPressed=p.loop;const l=live.get(p.id);if(l)l.src.loop=p.loop;save(p)}},r);lb.ariaPressed=p.loop;
+  el('button',{textContent:'✎',title:'Ubah',onclick:()=>{edit=p;$('#eName').value=p.name;$('#eColor').value=p.color;$('#eKey').value=p.key;$('#del').textContent='Hapus';$('#dlg').returnValue='';$('#dlg').showModal()}},r);
+  el('button',{textContent:'◀',title:'Geser ke depan',onclick:()=>move(i,i-1)},r);
+  el('button',{textContent:'▶',title:'Geser ke belakang',onclick:()=>move(i,i+1)},r);
+  if(p.key)el('kbd',{textContent:p.key.toUpperCase()},r);
+  mark(p.id);if(live.has(p.id))d.classList.add('on')})}
+async function add(files){
+ for(const f of files){
+  if(!f.type.startsWith('audio')&&!/\.(mp3|wav|ogg|m4a|aac|flac)$/i.test(f.name))continue;
+  const p={id:Date.now()+'-'+Math.random().toString(36).slice(2),name:f.name.replace(/\.\w+$/,'').slice(0,40),color:colors[pads.length%6],key:[...keys].find(k=>!pads.some(x=>x.key===k))||'',loop:false,vol:1,order:pads.length,data:await f.arrayBuffer()};
+  pads.push(p);save(p);load(p).catch(()=>{})}
+ render()}
+$('#file').onchange=async e=>{await add(e.target.files);e.target.value=''};
+document.ondragover=e=>e.preventDefault();
+document.ondrop=e=>{e.preventDefault();add(e.dataTransfer.files)};
+$('#master').oninput=e=>{if(master)master.gain.value=e.target.value};
+$('#stop').onclick=stopAll;
+$('#del').onclick=e=>{if(e.target.textContent==='Hapus')return e.target.textContent='Yakin hapus?';stop(edit.id);buf.delete(edit.id);pads=pads.filter(p=>p!==edit);store(s=>s.delete(edit.id));$('#dlg').close();render()};
+$('#dlg').onclose=()=>{if($('#dlg').returnValue!=='ok')return;edit.name=$('#eName').value;edit.color=$('#eColor').value;const k=$('#eKey').value.trim().toLowerCase();if(k)pads.forEach(p=>{if(p!==edit&&p.key===k){p.key='';save(p)}});edit.key=k;save(edit);render()};
+document.onkeydown=e=>{if($('#dlg').open||e.ctrlKey||e.metaKey||e.altKey||e.repeat)return;if(e.key==='Escape')return stopAll();const p=pads.find(x=>x.key===e.key.toLowerCase());if(p){e.preventDefault();play(p)}};
+render();
+try{const q=indexedDB.open('soundboard',1);q.onupgradeneeded=()=>q.result.createObjectStore('pads',{keyPath:'id'});
+q.onsuccess=()=>{db=q.result;const r=db.transaction('pads').objectStore('pads').getAll();r.onsuccess=()=>{pads=r.result.concat(pads).sort((a,b)=>a.order-b.order);render();pads.forEach(p=>load(p).catch(()=>{}))}};
+q.onerror=()=>say('Penyimpanan tidak tersedia, suara hilang saat halaman ditutup.')}catch(e){say('Penyimpanan tidak tersedia, suara hilang saat halaman ditutup.')}
+</script></body></html>
